@@ -1,0 +1,230 @@
+export type ViewMode = 'auto' | 'single' | 'spread';
+export type ThemeMode = 'light' | 'dark';
+export type AdminRole = 'super_admin' | 'admin' | 'editor' | 'viewer';
+export type CmsBookStatus = 'draft' | 'published' | 'coming-soon' | 'archived';
+export type BookThemeKey = 'brass' | 'lapis' | 'cedar';
+
+export interface ChapterEntry {
+  id: string;
+  title: string;
+  pdfPage: number;
+  printedPage: number | null;
+  section: 'front' | 'chapter' | 'back';
+}
+
+export interface BookmarkItem {
+  id: string;
+  pageNumber: number;
+  label: string;
+  note: string;
+  updatedAtMs: number;
+}
+
+export interface ReaderPreferences {
+  viewMode: ViewMode;
+  theme: ThemeMode;
+  soundEnabled: boolean;
+  watermarkEnabled?: boolean;
+}
+
+export interface SpreadState {
+  index: number; // 0 = front cover, interior spreads, last = back cover
+  rightPage: number | null; // read first in RTL
+  leftPage: number | null; // read second in RTL
+  isCoverFront: boolean;
+  isCoverBack: boolean;
+}
+
+export interface BookThemeTokens {
+  canvas: string;
+  canvasMid: string;
+  canvasDeep: string;
+  surface: string;
+  surfaceSolid: string;
+  surfaceElevated: string;
+  borderHairline: string;
+  borderStrong: string;
+  ink: string;
+  inkMuted: string;
+  accent: string;
+  accentBright: string;
+  accentHover: string;
+  accentSoft: string;
+  brassTop: string;
+  brassMid: string;
+  brassBottom: string;
+  paperEdge: string;
+  paperEdgeLine: string;
+  btnTextLight?: string;
+}
+
+export interface BookThemePalette {
+  nameAr: string;
+  swatchHex: string;
+  light: BookThemeTokens;
+  dark: BookThemeTokens;
+}
+
+export interface LibraryBookEntry {
+  id: string;
+  slug: string;
+  status: 'available' | 'coming-soon';
+  cmsStatus?: CmsBookStatus;
+  orderNumber: string;
+  sortOrder?: number;
+  featuredOnHome?: boolean;
+  offlineEnabled?: boolean;
+  title: string;
+  subtitle: string;
+  author: string;
+  authorShort?: string;
+  publisher?: string;
+  keywords?: string[];
+  language?: string;
+  edition: string;
+  city: string;
+  year: string;
+  depositNumber?: string;
+  isbn?: string;
+  isbnBarcodeUrl?: string;
+  pdfDownloadUrl?: string;
+  pdfFilename?: string;
+  category: string;
+  summary: string;
+  totalPages?: number;
+  printedPagesCount?: number;
+  coverThumbUrl?: string;
+  wordmarkDarkUrl?: string;
+  wordmarkLightUrl?: string;
+  tableOfContents?: ChapterEntry[];
+  getPageImageUrl?: (pdfPage: number) => string;
+  getPageThumbUrl?: (pdfPage: number) => string;
+  getPrintedPageLabel?: (pdfPage: number) => string;
+  getChapterForPage?: (pdfPage: number) => ChapterEntry;
+  estimateRemainingReadingMinutes?: (pdfPage: number) => number;
+  palette: BookThemePalette;
+  source?: 'builtin' | 'cloud';
+  /** Preview-only backdrop tint for coming-soon typographic covers */
+  coverVisual: {
+    bgLight: string;
+    bgDark: string;
+    foilTop: string;
+    foilBottom: string;
+    motif: 'brass-lines' | 'lapis-arch' | 'cedar-grid';
+  };
+}
+
+export interface CmsBookRecord {
+  id: string;
+  slug: string;
+  orderNumber: string;
+  sortOrder: number;
+  status: CmsBookStatus;
+  featuredOnHome: boolean;
+  offlineEnabled: boolean;
+  title: string;
+  subtitle: string;
+  author: string;
+  publisher: string;
+  category: string;
+  keywords: string[];
+  summary: string;
+  year: string;
+  edition: string;
+  city: string;
+  language: string;
+  isbn: string;
+  depositNumber: string;
+  totalPages: number;
+  printedPagesCount: number;
+  coverUrl: string;
+  coverThumbUrl: string;
+  coverStoragePath: string;
+  coverThumbStoragePath: string;
+  pdfUrl: string;
+  pdfStoragePath: string;
+  pdfFilename: string;
+  wordmarkDarkUrl: string;
+  wordmarkLightUrl: string;
+  themeKey: BookThemeKey;
+  scheduledPublishAt: string;
+  createdBy: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CmsBookPageRecord {
+  id: string;
+  bookId: string;
+  pageNumber: number;
+  imageUrl: string;
+  thumbUrl: string;
+  storagePath: string;
+  thumbStoragePath: string;
+  fileName: string;
+  sizeBytes: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CmsChapterRecord {
+  id: string;
+  bookId: string;
+  title: string;
+  pdfPage: number;
+  printedPage: number;
+  section: 'front' | 'chapter' | 'back';
+  orderIndex: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CmsCategoryRecord {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  orderIndex: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CmsAuthorRecord {
+  id: string;
+  name: string;
+  bio: string;
+  photoUrl: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AdminRoleRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  assignedBy: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: AdminRole;
+  action: string;
+  targetType: string;
+  targetId: string;
+  targetTitle: string;
+  details: string;
+  createdAtMs: number;
+}
+
+export interface ReleaseSubscriptionRecord {
+  id: string;
+  ownerId: string;
+  bookId: string;
+  email: string;
+  createdAtMs: number;
+}
