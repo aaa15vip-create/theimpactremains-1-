@@ -2,6 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  reauthenticateWithPopup,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User,
@@ -24,7 +25,6 @@ import {
   type Firestore,
   type Timestamp,
 } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { BookmarkItem, ReaderPreferences, ThemeMode, ViewMode } from '../types';
@@ -59,11 +59,11 @@ if (typeof window !== 'undefined' && appCheckSiteKey) {
 
 function initDb(): Firestore {
   try {
-    return initializeFirestore(
-      app,
-      { experimentalAutoDetectLongPolling: true },
-      firebaseConfig.firestoreDatabaseId
-    );
+    // Force WebChannel long-polling in browser environments so proxies/iframes
+    // that buffer streaming responses don't trigger a 10s timeout into offline mode.
+    const settings =
+      typeof window !== 'undefined' ? { experimentalForceLongPolling: true } : {};
+    return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
   } catch {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
@@ -71,8 +71,8 @@ function initDb(): Firestore {
 
 export const db = initDb();
 export const auth = getAuth(app);
-export const storage = getStorage(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // In-memory cache of existing `users/{uid}/books/{bookId}` docs to avoid a redundant getDoc on every page turn
 const existingBookProgressDocs = new Set<string>();
@@ -129,8 +129,8 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('[Firestore diagnostic]', errInfo);
+  throw new Error('تعذر إتمام العملية. يرجى المحاولة مرة أخرى.');
 }
 
 let connectionTested = false;
@@ -153,9 +153,149 @@ export async function signInWithGoogle(): Promise<User> {
   return result.user;
 }
 
+export async function reauthenticateWithGoogle(user: User): Promise<User> {
+  const result = await reauthenticateWithPopup(user, googleProvider);
+  await result.user.getIdToken(true);
+  return result.user;
+}
+
 export async function signOutReader(): Promise<void> {
   existingBookProgressDocs.clear();
   await firebaseSignOut(auth);
+}
+
+export type FirebaseTokenErrorCode =
+  | 'auth/not-signed-in'
+  | 'auth/email-not-verified'
+  | 'auth/token-refresh-failed';
+
+export class FirebaseAuthTokenError extends Error {
+  code: FirebaseTokenErrorCode;
+
+  constructor(code: FirebaseTokenErrorCode, message: string) {
+    super(message);
+    this.name = 'FirebaseAuthTokenError';
+    this.code = code;
+  }
+}
+
+let authReadyPromise: Promise<User | null> | null = null;
+
+/**
+ * Waits once for Firebase Auth to finish restoring persisted browser session
+ * before checking `auth.currentUser`. Never clears or mutates the session.
+ */
+export function waitForAuthReady(timeoutMs: number = 8000): Promise<User | null> {
+  if (auth.currentUser) {
+    return Promise.resolve(auth.currentUser);
+  }
+  if (!authReadyPromise) {
+    authReadyPromise = new Promise<User | null>((resolve) => {
+      let settled = false;
+      const done = (u: User | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(u);
+      };
+
+      const timer =
+        typeof window !== 'undefined'
+          ? window.setTimeout(() => done(auth.currentUser), timeoutMs)
+          : null;
+
+      if (typeof auth.authStateReady === 'function') {
+        auth
+          .authStateReady()
+          .then(() => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            done(auth.currentUser);
+          })
+          .catch(() => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            done(auth.currentUser);
+          });
+      } else {
+        const unsub = auth.onAuthStateChanged(
+          (u) => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            unsub();
+            done(u);
+          },
+          () => {
+            if (timer !== null && typeof window !== 'undefined') {
+              window.clearTimeout(timer);
+            }
+            unsub();
+            done(auth.currentUser);
+          }
+        );
+      }
+    }).finally(() => {
+      // Allow re-awaiting if currentUser becomes null later before signing in again
+      if (!auth.currentUser) {
+        authReadyPromise = null;
+      }
+    });
+  }
+  return authReadyPromise;
+}
+
+/**
+ * Unified Firebase ID Token getter for all privileged Storage and Worker API calls.
+ * - Waits for Auth initialization (`authStateReady` / `onAuthStateChanged`).
+ * - Always asks Firebase SDK directly (no manual token variable cache).
+ * - Never signs out the user automatically on failure.
+ */
+export async function getFreshFirebaseIdToken(options?: {
+  forceRefresh?: boolean;
+  required?: boolean;
+}): Promise<{ token: string | null; user: User | null }> {
+  const required = options?.required ?? true;
+  const forceRefresh = options?.forceRefresh ?? false;
+
+  const user = (await waitForAuthReady()) || auth.currentUser;
+  if (!user) {
+    if (required) {
+      throw new FirebaseAuthTokenError(
+        'auth/not-signed-in',
+        'لا يوجد حساب Google مسجل الدخول حالياً. يرجى تسجيل الدخول أولاً.'
+      );
+    }
+    return { token: null, user: null };
+  }
+
+  if (required && !user.emailVerified) {
+    throw new FirebaseAuthTokenError(
+      'auth/email-not-verified',
+      'يجب أن يكون حساب Google موثّقاً بالبريد الإلكتروني قبل تنفيذ هذه العملية.'
+    );
+  }
+
+  try {
+    const token = await user.getIdToken(forceRefresh);
+    if (!token && required) {
+      throw new FirebaseAuthTokenError(
+        'auth/token-refresh-failed',
+        'تعذر الحصول على رمز التحقق من Firebase Auth.'
+      );
+    }
+    return { token: token || null, user };
+  } catch (err) {
+    if (err instanceof FirebaseAuthTokenError) throw err;
+    if (required) {
+      throw new FirebaseAuthTokenError(
+        'auth/token-refresh-failed',
+        'تعذر تجديد رمز التحقق من Firebase Auth. تحقق من الاتصال بالإنترنت ثم أعد المحاولة.'
+      );
+    }
+    return { token: null, user };
+  }
 }
 
 function clampPage(page: number, maxPage: number = FIELD_LIMITS.maxPage): number {
@@ -194,6 +334,7 @@ export async function ensureAndLoadReaderProfile(
   assertValidUid(user.uid);
   const path = `users/${user.uid}`;
   const docRef = doc(db, 'users', user.uid);
+  let activeOp: OperationType = OperationType.GET;
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
@@ -209,6 +350,7 @@ export async function ensureAndLoadReaderProfile(
       const soundEnabled =
         typeof data.soundEnabled === 'boolean' ? data.soundEnabled : fallbackPrefs.soundEnabled;
       if (data.theme !== 'dark' && data.theme !== 'light') {
+        activeOp = OperationType.UPDATE;
         await updateDoc(docRef, {
           viewMode,
           theme,
@@ -228,6 +370,7 @@ export async function ensureAndLoadReaderProfile(
 
     const displayName = sanitizeText(user.displayName || 'قارئ', FIELD_LIMITS.displayName) || 'قارئ';
     const initialPage = clampPage(fallbackPage);
+    activeOp = OperationType.CREATE;
     await setDoc(docRef, {
       ownerId: user.uid,
       displayName,
@@ -244,7 +387,7 @@ export async function ensureAndLoadReaderProfile(
       displayName,
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, activeOp, path);
   }
 }
 
@@ -398,6 +541,38 @@ export async function deleteCloudBookmark(user: User, pageNumber: number): Promi
     await deleteDoc(doc(db, 'users', user.uid, 'bookmarks', docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface CloudBookProgress {
+  currentPage: number;
+  completed: boolean;
+  updatedAtMs: number;
+}
+
+export async function loadCloudBookProgress(
+  user: User,
+  bookId: string
+): Promise<CloudBookProgress | null> {
+  assertValidUid(user.uid);
+  const safeBookId = sanitizeBookId(bookId);
+  if (!safeBookId) return null;
+  const cacheKey = `${user.uid}:${safeBookId}`;
+  const path = `users/${user.uid}/books/${safeBookId}`;
+  const docRef = doc(db, 'users', user.uid, 'books', safeBookId);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    existingBookProgressDocs.add(cacheKey);
+    const data = snap.data();
+    const updated = data.updatedAt as Timestamp | undefined;
+    return {
+      currentPage: clampPage(typeof data.currentPage === 'number' ? data.currentPage : 1),
+      completed: Boolean(data.completed),
+      updatedAtMs: updated && typeof updated.toMillis === 'function' ? updated.toMillis() : 0,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 

@@ -18,7 +18,8 @@ import {
   getTotalSpreads,
 } from '../lib/bookPagination';
 import { DEFAULT_BOOK_ID, getBookById } from '../data/library';
-import type { LibraryBookEntry } from '../types';
+import type { LibraryBookEntry, SpreadState } from '../types';
+import { PdfPageRenderer } from './PdfPageRenderer';
 
 // Bounded in-memory decoded image cache keyed by `${bookId}:${page}` so books never collide
 const MAX_CACHED_IMAGES = 28;
@@ -325,6 +326,7 @@ const PageImage = memo(function PageImage({
   alt,
   resolveImageUrl,
   resolveThumbUrl,
+  pdfUrl,
   priority = false,
   className = '',
 }: {
@@ -333,6 +335,7 @@ const PageImage = memo(function PageImage({
   alt: string;
   resolveImageUrl: (page: number) => string;
   resolveThumbUrl: (page: number) => string;
+  pdfUrl?: string;
   priority?: boolean;
   className?: string;
 }) {
@@ -369,6 +372,9 @@ const PageImage = memo(function PageImage({
   }
 
   const baseUrl = resolveImageUrl(pageNumber);
+  if (!baseUrl && pdfUrl) {
+    return <PdfPageRenderer pdfUrl={pdfUrl} pageNumber={pageNumber} className={className} />;
+  }
   if (effectiveFailed || !baseUrl) {
     return (
       <div
@@ -507,6 +513,7 @@ function FoldedLeafOverlay({
   backPage,
   resolveImageUrl,
   resolveThumbUrl,
+  pdfUrl,
   geom,
   translucentSingleBack = false,
 }: {
@@ -518,6 +525,7 @@ function FoldedLeafOverlay({
   backPage: number | null;
   resolveImageUrl: (page: number) => string;
   resolveThumbUrl: (page: number) => string;
+  pdfUrl?: string;
   geom: PeelGeometry;
   translucentSingleBack?: boolean;
 }) {
@@ -546,6 +554,7 @@ function FoldedLeafOverlay({
           alt=""
           resolveImageUrl={resolveImageUrl}
           resolveThumbUrl={resolveThumbUrl}
+          pdfUrl={pdfUrl}
           priority
         />
 
@@ -1109,10 +1118,12 @@ export function FlipBook({
     const corner: 'top' | 'bottom' = relYNorm < 0.45 ? 'top' : 'bottom';
     const isEdgeDrag = relXNorm < 0.24 || relXNorm > 0.76;
 
-    // On closed covers in spread mode, allow dragging from ANY point on the cover!
+    // On solo closed covers in spread mode, allow dragging from ANY point on the cover!
+    const isSoloFront = isSpread && currentSpread.isCoverFront && currentSpread.rightPage === null;
+    const isSoloBack = isSpread && currentSpread.isCoverBack && currentSpread.leftPage === null;
     let forcedDirection: 'next' | 'prev' | null = null;
-    if (isSpread && currentSpread.isCoverFront) forcedDirection = 'next';
-    else if (isSpread && currentSpread.isCoverBack) forcedDirection = 'prev';
+    if (isSoloFront) forcedDirection = 'next';
+    else if (isSoloBack) forcedDirection = 'prev';
 
     const initialDir: 'next' | 'prev' = forcedDirection ?? (relXNorm < 0.5 ? 'next' : 'prev');
     const meta = resolveFlipMeta(initialDir);
@@ -1367,11 +1378,14 @@ export function FlipBook({
       const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
       const corner: 'top' | 'bottom' = relY < 0.45 ? 'top' : 'bottom';
 
+      const isSoloFrontTap = isSpread && currentSpread.isCoverFront && currentSpread.rightPage === null;
+      const isSoloBackTap = isSpread && currentSpread.isCoverBack && currentSpread.leftPage === null;
+
       // Safe center single-tap chrome toggle + double-tap zoom (outer 24% edges stay instant flip zones)
       if (
         relX >= 0.24 &&
         relX <= 0.76 &&
-        !(isSpread && (currentSpread.isCoverFront || currentSpread.isCoverBack))
+        !(isSoloFrontTap || isSoloBackTap)
       ) {
         const now = performance.now();
         if (now - lastCenterTapRef.current < 280) {
@@ -1401,9 +1415,9 @@ export function FlipBook({
         return;
       }
 
-      if (isSpread && currentSpread.isCoverFront && canGoNext) {
+      if (isSoloFrontTap && canGoNext) {
         triggerFlip('next', corner);
-      } else if (isSpread && currentSpread.isCoverBack && canGoPrev) {
+      } else if (isSoloBackTap && canGoPrev) {
         triggerFlip('prev', corner);
       } else if (relX < 0.24 && canGoNext) {
         triggerFlip('next', corner);
@@ -1459,11 +1473,18 @@ export function FlipBook({
    */
   const renderSpreadMode = () => {
     const active = peel;
-    const isFrontClosed = !active && currentSpread.isCoverFront;
-    const isBackClosed = !active && currentSpread.isCoverBack;
+    const isSoloFrontState = (s: SpreadState) => s.isCoverFront && s.rightPage === null;
+    const isSoloBackState = (s: SpreadState) => s.isCoverBack && s.leftPage === null;
+
+    const isFrontClosed = !active && isSoloFrontState(currentSpread);
+    const isBackClosed = !active && isSoloBackState(currentSpread);
 
     const fromSpreadState = active ? getSpreadStateForBook(active.fromSpread, totalPages) : currentSpread;
     const toSpreadState = active ? getSpreadStateForBook(active.toSpread, totalPages) : currentSpread;
+    const fromIsSoloFront = isSoloFrontState(fromSpreadState);
+    const fromIsSoloBack = isSoloBackState(fromSpreadState);
+    const toIsSoloFront = isSoloFrontState(toSpreadState);
+    const toIsSoloBack = isSoloBackState(toSpreadState);
 
     let baseRightPage = currentSpread.rightPage;
     let baseLeftPage = currentSpread.leftPage;
@@ -1472,15 +1493,15 @@ export function FlipBook({
 
     if (active) {
       if (active.direction === 'next') {
-        baseRightPage = fromSpreadState.isCoverFront ? null : fromSpreadState.rightPage;
-        baseLeftPage = toSpreadState.isCoverBack ? null : toSpreadState.leftPage;
-        turningFront = fromSpreadState.isCoverFront ? 1 : fromSpreadState.leftPage;
-        turningBack = toSpreadState.isCoverBack ? totalPages : toSpreadState.rightPage;
+        baseRightPage = fromIsSoloFront ? null : fromSpreadState.rightPage;
+        baseLeftPage = toIsSoloBack ? null : toSpreadState.leftPage;
+        turningFront = fromIsSoloFront ? 1 : fromSpreadState.leftPage;
+        turningBack = toIsSoloBack ? totalPages : toSpreadState.rightPage;
       } else {
-        baseRightPage = toSpreadState.isCoverFront ? null : toSpreadState.rightPage;
-        baseLeftPage = fromSpreadState.isCoverBack ? null : fromSpreadState.leftPage;
-        turningFront = fromSpreadState.isCoverBack ? totalPages : fromSpreadState.rightPage;
-        turningBack = toSpreadState.isCoverFront ? 1 : toSpreadState.leftPage;
+        baseRightPage = toIsSoloFront ? null : toSpreadState.rightPage;
+        baseLeftPage = fromIsSoloBack ? null : fromSpreadState.leftPage;
+        turningFront = fromIsSoloBack ? totalPages : fromSpreadState.rightPage;
+        turningBack = toIsSoloFront ? 1 : toSpreadState.leftPage;
       }
     }
 
@@ -1553,16 +1574,16 @@ export function FlipBook({
       ? getSpreadStateForBook(Math.max(0, currentSpreadIndex - 1), totalPages).rightPage
       : baseRightPage;
 
-    // Determine which physical slots actually contain paper (no blank ghost side box on covers!)
+    // Determine which physical slots actually contain paper (no blank ghost side box on solo covers!)
     const showLeftSlot = !(
       isBackClosed ||
-      (active && active.direction === 'next' && toSpreadState.isCoverBack) ||
-      (active && active.direction === 'prev' && fromSpreadState.isCoverBack)
+      (active && active.direction === 'next' && toIsSoloBack) ||
+      (active && active.direction === 'prev' && fromIsSoloBack)
     );
     const showRightSlot = !(
       isFrontClosed ||
-      (active && active.direction === 'next' && fromSpreadState.isCoverFront) ||
-      (active && active.direction === 'prev' && toSpreadState.isCoverFront)
+      (active && active.direction === 'next' && fromIsSoloFront) ||
+      (active && active.direction === 'prev' && toIsSoloFront)
     );
 
     // Seamless continuous horizontal glide between closed cover (centered) and open 2-page spread
@@ -1573,13 +1594,13 @@ export function FlipBook({
     } else if (isBackClosed) {
       coverShiftX = -pageW / 2;
     } else if (active) {
-      if (active.direction === 'next' && fromSpreadState.isCoverFront) {
+      if (active.direction === 'next' && fromIsSoloFront) {
         coverShiftX = (1 - p) * (pageW / 2);
-      } else if (active.direction === 'prev' && toSpreadState.isCoverFront) {
+      } else if (active.direction === 'prev' && toIsSoloFront) {
         coverShiftX = p * (pageW / 2);
-      } else if (active.direction === 'prev' && fromSpreadState.isCoverBack) {
+      } else if (active.direction === 'prev' && fromIsSoloBack) {
         coverShiftX = -(1 - p) * (pageW / 2);
-      } else if (active.direction === 'next' && toSpreadState.isCoverBack) {
+      } else if (active.direction === 'next' && toIsSoloBack) {
         coverShiftX = -p * (pageW / 2);
       }
     }
@@ -1642,6 +1663,7 @@ export function FlipBook({
                   pageNumber={effectiveLeftBase}
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
+                  pdfUrl={activeBook?.pdfDownloadUrl}
                   alt={
                     effectiveLeftBase === 1
                       ? `غلاف كتاب ${activeBookTitle}`
@@ -1687,6 +1709,7 @@ export function FlipBook({
                   pageNumber={effectiveRightBase}
                   resolveImageUrl={resolveImageUrl}
                   resolveThumbUrl={resolveThumbUrl}
+                  pdfUrl={activeBook?.pdfDownloadUrl}
                   alt={
                     effectiveRightBase === totalPages
                       ? `الغلاف الخلفي لكتاب ${activeBookTitle}`
@@ -1730,6 +1753,7 @@ export function FlipBook({
               backPage={foldBack}
               resolveImageUrl={resolveImageUrl}
               resolveThumbUrl={resolveThumbUrl}
+              pdfUrl={activeBook?.pdfDownloadUrl}
               geom={foldGeom}
             />
           )}
@@ -1743,40 +1767,36 @@ export function FlipBook({
    */
   const renderSingleMode = () => {
     const active = peel;
-    const isNextTurn = active ? active.direction === 'next' : true;
 
     const underneathPage = active
-      ? isNextTurn
-        ? active.toPage
-        : active.fromPage
+      ? active.toPage
       : peek?.side === 'left' && currentPage < totalPages
       ? currentPage + 1
+      : peek?.side === 'right' && currentPage > 1
+      ? currentPage - 1
       : currentPage;
 
     const frontLeafPage = active
-      ? isNextTurn
-        ? active.fromPage
-        : active.toPage
-      : peek?.side === 'left'
+      ? active.fromPage
+      : (peek?.side === 'left' && currentPage < totalPages) ||
+        (peek?.side === 'right' && currentPage > 1)
       ? currentPage
       : null;
 
+    // Respect exact RTL peel direction: 'next' curls left->right, 'prev' (including back cover) curls right->left
     const activeGeom = active
-      ? computePeelGeometry(
-          pageW,
-          pageH,
-          'next',
-          active.corner,
-          isNextTurn
-            ? active.pointer
-            : { x: Math.max(0.5, active.pointer.x + pageW), y: active.pointer.y }
-        )
+      ? computePeelGeometry(pageW, pageH, active.direction, active.corner, active.pointer)
       : null;
 
     const peekGeom =
       !active && peek?.side === 'left' && currentPage < totalPages
         ? computePeelGeometry(pageW, pageH, 'next', peek.corner, {
             x: Math.min(48, pageW * 0.16),
+            y: peek.corner === 'top' ? 28 : pageH - 28,
+          })
+        : !active && peek?.side === 'right' && currentPage > 1
+        ? computePeelGeometry(pageW, pageH, 'prev', peek.corner, {
+            x: pageW - Math.min(48, pageW * 0.16),
             y: peek.corner === 'top' ? 28 : pageH - 28,
           })
         : null;
@@ -1804,6 +1824,7 @@ export function FlipBook({
             pageNumber={underneathPage}
             resolveImageUrl={resolveImageUrl}
             resolveThumbUrl={resolveThumbUrl}
+            pdfUrl={activeBook?.pdfDownloadUrl}
             alt={`صفحة ${underneathPage} من كتاب ${activeBookTitle}`}
           />
           {bookmarkedPages.has(underneathPage) && !active && <BookmarkRibbon side="left" />}
@@ -1822,6 +1843,7 @@ export function FlipBook({
             backPage={null}
             resolveImageUrl={resolveImageUrl}
             resolveThumbUrl={resolveThumbUrl}
+            pdfUrl={activeBook?.pdfDownloadUrl}
             geom={foldGeom}
             translucentSingleBack={true}
           />

@@ -1,0 +1,4 @@
+project_id = "tbgjnbmlxpdnegycqeom"
+
+[functions.library-storage]
+verify_jwt = false
