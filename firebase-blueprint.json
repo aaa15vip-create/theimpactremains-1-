@@ -176,8 +176,6 @@
         "city": { "type": "string", "maxLength": 80 },
         "language": { "type": "string", "maxLength": 32 },
         "isbn": { "type": "string", "maxLength": 40 },
-        "isbnBarcodeUrl": { "type": "string", "maxLength": 1000 },
-        "isbnBarcodeStoragePath": { "type": "string", "maxLength": 400 },
         "depositNumber": { "type": "string", "maxLength": 60 },
         "totalPages": { "type": "integer" },
         "printedPagesCount": { "type": "integer" },
@@ -191,7 +189,6 @@
         "wordmarkDarkUrl": { "type": "string", "maxLength": 1000 },
         "wordmarkLightUrl": { "type": "string", "maxLength": 1000 },
         "themeKey": { "type": "string", "enum": ["brass", "lapis", "cedar"] },
-        "customColor": { "type": "string", "pattern": "^$|^#[0-9a-fA-F]{6}$" },
         "scheduledPublishAt": { "type": "string", "maxLength": 64 },
         "createdBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -358,17 +355,6 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dateKey", "eventType", "bookId", "pageNumber", "visitorKey", "createdAt"]
-    },
-    "DisplayConfig": {
-      "title": "DisplayConfig",
-      "description": "Public library display configuration at /systemConfig/display controlling featured showcase count (1-5).",
-      "type": "object",
-      "properties": {
-        "featuredLimit": { "type": "integer", "minimum": 1, "maximum": 5 },
-        "updatedBy": { "type": "string", "maxLength": 128 },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["featuredLimit", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -399,10 +385,6 @@
     "/systemConfig/ownership": {
       "schema": { "$ref": "#/entities/OwnershipConfig" },
       "description": "Sole authoritative owner UID document. Clients cannot create or delete; updates only via atomic two-party ownership transfer."
-    },
-    "/systemConfig/display": {
-      "schema": { "$ref": "#/entities/DisplayConfig" },
-      "description": "Publicly readable display configuration (featured books limit 1-5); writable only by active admins/owner."
     },
     "/ownershipTransfers/active": {
       "schema": { "$ref": "#/entities/OwnershipTransfer" },
@@ -438,7 +420,7 @@
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
-      "description": "Non-editable administrative activity log. Readable by admins; deletion allowed strictly for the verified sole owner."
+      "description": "Immutable append-only administrative activity log."
     },
     "/releaseAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/ReleaseAlert" },

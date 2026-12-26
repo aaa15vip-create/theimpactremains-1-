@@ -19,11 +19,6 @@ import {
   getPrintedPageLabel,
 } from './bookData';
 import { assetUrl } from '../lib/assetUrl';
-import {
-  buildCoverVisualFromHex,
-  buildPaletteFromHex,
-  isValidHexColor,
-} from '../lib/colorPalette';
 
 export const DEFAULT_BOOK_ID = 'the-impact-remains';
 
@@ -427,7 +422,7 @@ export function convertCmsBookToLibraryEntry(
     year: record.year,
     depositNumber: record.depositNumber || undefined,
     isbn: record.isbn || undefined,
-    isbnBarcodeUrl: record.isbnBarcodeUrl || builtin?.isbnBarcodeUrl,
+    isbnBarcodeUrl: builtin?.isbnBarcodeUrl,
     pdfDownloadUrl: record.pdfUrl || builtin?.pdfDownloadUrl || undefined,
     pdfFilename: record.pdfFilename || builtin?.pdfFilename || `${record.slug || record.id}.pdf`,
     category: record.category || 'عام',
@@ -443,13 +438,8 @@ export function convertCmsBookToLibraryEntry(
     getPrintedPageLabel: resolvePrintedLabel,
     getChapterForPage: resolveChapter,
     estimateRemainingReadingMinutes: resolveRemainingMinutes,
-    customColor: isValidHexColor(record.customColor) ? record.customColor!.toLowerCase() : undefined,
-    palette: isValidHexColor(record.customColor)
-      ? buildPaletteFromHex(record.customColor!)
-      : THEME_PALETTES[themeKey],
-    coverVisual: isValidHexColor(record.customColor)
-      ? buildCoverVisualFromHex(record.customColor!, THEME_COVER_VISUALS[themeKey].motif)
-      : THEME_COVER_VISUALS[themeKey],
+    palette: THEME_PALETTES[themeKey],
+    coverVisual: THEME_COVER_VISUALS[themeKey],
   };
 }
 
