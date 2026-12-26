@@ -1751,7 +1751,7 @@ export function AdminBookEditor({
                         setCustomHexDraft(swatch.hex);
                         setForm({
                           ...form,
-                          themeKey: swatch.themeKeyHint,
+                          themeKey: swatch.themeKeyHint as any,
                           customColor: swatch.hex,
                         });
                       }}

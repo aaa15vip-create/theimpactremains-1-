@@ -1288,8 +1288,8 @@ export async function safeDeleteStoragePath(storagePathOrUrl: string): Promise<S
   const canonicalPath = resolveCanonicalStoragePath(storagePathOrUrl);
   if (!canonicalPath) return { deleted: false, skipped: true };
   try {
-    const deleted = await deleteFileFromSupabaseStorage(canonicalPath);
-    return { deleted, skipped: !deleted };
+    await deleteFileFromSupabaseStorage(canonicalPath);
+    return { deleted: true, skipped: false };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'تعذر حذف الملف من التخزين.';
     return { deleted: false, skipped: false, error: message };
@@ -1747,7 +1747,7 @@ export async function deleteCatalogBookAndFiles(
         other.pdfStoragePath,
         other.isbnBarcodeStoragePath,
       ]) {
-        const norm = resolveCanonicalStoragePath(candidate);
+        const norm = resolveCanonicalStoragePath(candidate || '');
         if (norm) sharedPaths.add(norm);
       }
     }
@@ -1759,7 +1759,7 @@ export async function deleteCatalogBookAndFiles(
       book.pdfStoragePath,
       book.isbnBarcodeStoragePath,
     ]) {
-      const norm = resolveCanonicalStoragePath(raw);
+      const norm = resolveCanonicalStoragePath(raw || '');
       if (norm) candidatePaths.add(norm);
     }
     for (const p of pages) {
